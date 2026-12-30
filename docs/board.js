@@ -70,20 +70,29 @@
     if (view !== 'nation') { const key = viewKey[view]; return race => !key || race[key] === pick; }
     return (race, nat) => nat.split('/').includes(pick) && (!period || (period[0] === 's' ? race.season === period.slice(1) : race.year === period));
   }
+  // Open Women and Doubles Women did 75 wall balls until 20 September 2024 and 100 since. Where a board holds both, only 100 reps count.
+  const repChange = '2024-09-21', repDivisions = ['openwomen', 'doubleswomen'];
+  const repsMatter = (division, discipline) => discipline === 'wall' && repDivisions.includes(division);
   // Fastest first. Equal times share a rank (1, 2, 2, 4). Rows without the split are left out.
-  function rank(results, { discipline, view, pick, period, every }) {
+  function rank(results, { division, discipline, view, pick, period, every }) {
     const inScope = scope({ view, pick, period });
     let rows = results.filter(r => r[discipline] !== null && inScope(r.race, r.nat))
       .sort((a, b) => a[discipline] - b[discipline] || a.race.date.localeCompare(b.race.date) || a.name.localeCompare(b.name));
+    let oldReps = false; // some results were left out because of the rep change
+    if (repsMatter(division, discipline) && rows.some(r => r.race.date >= repChange)) {
+      const n = rows.length; rows = rows.filter(r => r.race.date >= repChange); oldReps = rows.length < n;
+    }
     if (!every) {
       const seen = new Set();
       rows = rows.filter(r => !seen.has(r.entry) && seen.add(r.entry));
     }
     let place = 0;
-    return rows.map((r, i) => {
+    const board = rows.map((r, i) => {
       if (!i || r[discipline] !== rows[i - 1][discipline]) place = i + 1;
       return { place, name: r.name, nat: r.nat, race: r.race, total: r.total, time: r[discipline], gap: r[discipline] - rows[0][discipline] };
     }).filter(r => r.place <= limit);
+    board.oldReps = oldReps;
+    return board;
   }
 
   // Every result of a division (all/<division>.csv), for the name search. Kept in number columns because it can hold 360,000 rows.
@@ -103,15 +112,18 @@
   }
   // The same ranking as rank(), over every result and without the limit. Returns a function from words to matching rows.
   // Without words it gives the first `count` rows, in the same order as rank().
-  function finder(all, races, { discipline, view, pick, period, every }) {
+  function finder(all, races, { division, discipline, view, pick, period, every }) {
     const inScope = scope({ view, pick, period }), byNo = [];
     for (const r of races) byNo[r.no] = r;
     const times = all[discipline], raceIn = view === 'nation' ? null : byNo.map(r => inScope(r));
     const before = (a, b) => times[a] - times[b] || byNo[all.race[a]].date.localeCompare(byNo[all.race[b]].date) || all.name[a].localeCompare(all.name[b]);
+    const on = i => times[i] && (raceIn ? raceIn[all.race[i]] : inScope(byNo[all.race[i]], all.nat[i])), isNew = byNo.map(r => r.date >= repChange);
+    let onlyNew = false;
+    if (repsMatter(division, discipline)) for (let i = 0; i < all.n && !onlyNew; i++) onlyNew = isNew[all.race[i]] && on(i);
     let rows = [];
     const best = new Map();
     for (let i = 0; i < all.n; i++) {
-      if (!times[i] || !(raceIn ? raceIn[all.race[i]] : inScope(byNo[all.race[i]], all.nat[i]))) continue;
+      if (!on(i) || onlyNew && !isNew[all.race[i]]) continue;
       if (every) rows.push(i);
       else { const b = best.get(all.entry[i]); if (b === undefined || before(i, b) < 0) best.set(all.entry[i], i); }
     }
@@ -143,5 +155,5 @@
     const ss = String(t % 60).padStart(2, '0') + (tenths % 10 ? '.' + tenths % 10 : '');
     return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
   }
-  globalThis.Board = { flagOrder, disciplines, divisions, views, limit, viewKey, scope, parseCsv, loadRaces, loadResults, choices, rank, loadAll, finder, plain, clock };
+  globalThis.Board = { flagOrder, disciplines, divisions, views, limit, viewKey, scope, repChange, repsMatter, parseCsv, loadRaces, loadResults, choices, rank, loadAll, finder, plain, clock };
 }
