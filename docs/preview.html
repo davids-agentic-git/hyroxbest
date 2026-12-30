@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow">
+<title>Hyrox discipline leaderboards</title>
+<link rel="icon" href="favicon.ico" sizes="any"><link rel="icon" href="icon.png" type="image/png"><link rel="apple-touch-icon" href="apple-touch-icon.png"><link rel="stylesheet" href="fonts.css">
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-content:center;padding:24px;background:#fff;color:#0b0a09;font:500 16px/1.5 Barlow,system-ui,sans-serif}
+form{width:min(340px,calc(100vw - 48px))}h1{margin:0 0 4px;font:700 40px/1.05 "Barlow Condensed",sans-serif;color:#ff5a26}p{margin:0 0 20px}label{display:block;font-size:14px;margin-bottom:4px}
+input,button{width:100%;height:48px;font:inherit;border-radius:4px}input{border:1px solid #6b635b;padding:0 12px;background:#fff;color:inherit}button{margin-top:12px;border:0;background:#b8380c;color:#fff;font-weight:600;cursor:pointer}button:disabled{opacity:.6}
+:focus-visible{outline:3px solid #ff5a26;outline-offset:2px}#say{min-height:24px;margin:12px 0 0;color:#b8380c}[hidden]{display:none}
+</style></head><body>
+<form id="lock" hidden><h1>Hyrox leaderboards</h1><p>This website is private.</p><label for="word">Password</label><input id="word" type="password" autocomplete="current-password" required autofocus><button>Open</button><p id="say" role="alert"></p></form>
+<script>
+{
+// Every data file and the page itself are encrypted (AES-GCM, key from the password by PBKDF2). See tools/lock.mjs.
+const salt = 'YGwaM/6VhJi9Odqv64Ue6A==', rounds = 1000000, store = 'hyroxbest-key';
+const bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0)), $ = id => document.getElementById(id);
+let key;
+const use = raw => crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt']).then(k => { key = k; });
+async function read(file) {
+  const r = await fetch(file + '.bin', { cache: 'no-cache' });
+  if (!r.ok) throw new Error(file);
+  const b = await r.arrayBuffer(), plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b.slice(0, 12) }, key, b.slice(12));
+  return new Response(new Blob([plain]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+}
+async function open() {
+  const page = await read('preview');
+  globalThis.unlocked = read;
+  document.open(); document.write(page); document.close();
+}
+const ask = () => { $('lock').hidden = false; $('word').focus(); };
+$('lock').addEventListener('submit', async e => {
+  e.preventDefault();
+  const button = e.target.querySelector('button');
+  button.disabled = true; $('say').textContent = '';
+  try {
+    const base = await crypto.subtle.importKey('raw', new TextEncoder().encode($('word').value), 'PBKDF2', false, ['deriveBits']);
+    const raw = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: bytes(salt), iterations: rounds }, base, 256);
+    await use(raw);
+    await open();
+    try { localStorage.setItem(store, btoa(String.fromCharCode(...new Uint8Array(raw)))); } catch {}
+  } catch (x) {
+    button.disabled = false;
+    $('say').textContent = x.name === 'OperationError' ? 'That password is not right.' : 'The page did not load. Check your connection and try again.';
+  }
+});
+let saved = null;
+try { saved = localStorage.getItem(store); } catch {}
+if (saved) use(bytes(saved)).then(open).catch(ask); else ask();
+}
+</script></body></html>
